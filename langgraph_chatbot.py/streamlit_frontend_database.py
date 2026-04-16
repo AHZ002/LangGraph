@@ -1,10 +1,10 @@
 import streamlit as st
-from langgraph_database_backend import chatbot, retrieve_all_threads
-from langchain_core.messages import HumanMessage
+from langgraph_tools_backend import chatbot
+from langchain_core.messages import HumanMessage, AIMessage
 import uuid
 
 
-# ---------------------------------------------- Utility Functions -------------------------------------------------
+# ---------------------------------------------- Utility Functions --------------------------------------------
 
 def generate_thread_id():
 
@@ -19,22 +19,17 @@ def reset_chat():
     add_thread(st.session_state['thread_id'])
     st.session_state['message_history'] = []
 
-def add_thread(thread_id, thread_name=None):
+def add_thread(thread_id):
 
     if thread_id not in st.session_state['chat_threads']:
 
         st.session_state['chat_threads'].append(thread_id)
-        if thread_name:
-            st.session_state['thread_names'][thread_id] = thread_name
-        else:
-            st.session_state['thread_names'][thread_id] = "New Chat"
 
 def load_conversation(thread_id):
 
-    state = chatbot.get_state(config= {'configurable' : {'thread_id': thread_id}})
-    if state.values and 'messages' in state.values:
-        return state.values['messages']
-    return []
+    state = chatbot.get_state(config={'configurable': {'thread_id': thread_id}})
+    # Check if messages key exists in state values, return empty list if not
+    return state.values.get('messages', [])
         
 
 
@@ -49,11 +44,7 @@ if 'thread_id' not in st.session_state:
 
 if 'chat_threads' not in st.session_state:
 
-    st.session_state['chat_threads'] = retrieve_all_threads()
-
-if 'thread_names' not in st.session_state:
-
-    st.session_state['thread_names'] = {}
+    st.session_state['chat_threads'] = []
 
 add_thread(st.session_state['thread_id'])
 
@@ -69,9 +60,7 @@ st.sidebar.header('My Conversations')
 
 for thread_id in st.session_state['chat_threads'][::-1] :  # reverse order to show latest chat on top
 
-    thread_name = st.session_state['thread_names'].get(thread_id, str(thread_id))
-
-    if st.sidebar.button(thread_name, key=str(thread_id)):
+    if st.sidebar.button(str(thread_id), key=str(thread_id)):
 
         st.session_state['thread_id'] = thread_id
         messages = load_conversation(thread_id)
@@ -105,31 +94,30 @@ for message in st.session_state['message_history']:
 
 user_input = st.chat_input('Type here')
 
-CONFIG = {'configurable' : {'thread_id': st.session_state['thread_id']}}
-
 if user_input:
 
-    # first add the mesage to message history
+    # first add the mesage to message history  
     st.session_state['message_history'].append({"role": "user", "content": user_input})
-
-    if len(st.session_state['message_history']) == 1:
-        thread_name = user_input[:50] + "..." if len(user_input) > 50 else user_input
-        st.session_state['thread_names'][st.session_state['thread_id']] = thread_name
 
     with st.chat_message("user"):
 
         st.text(user_input)
 
+    CONFIG = {'configurable': {'thread_id': st.session_state['thread_id']}}
+     # first add the mesage to message history
     with st.chat_message("assistant"):
 
-        ai_message = st.write_stream(
-            (message_chunk.content for message_chunk, metadata in chatbot.stream(
+        def ai_only_stream():
+            for message_chunk, metadata in chatbot.stream(
+                {"messages": [HumanMessage(content=user_input)]},
+                config=CONFIG,
+                stream_mode="messages"
+            ):
+                if isinstance(message_chunk, AIMessage):
+                    # yield only assistant tokens
+                    yield message_chunk.content
 
-                {'messages': [HumanMessage(content=user_input)]},
-                 config=CONFIG,
-                 stream_mode = 'messages'
-            ))
-            
-        )
+        ai_message = st.write_stream(ai_only_stream())
+
     # add the mesage to message history
     st.session_state['message_history'].append({"role": "assistant", "content": ai_message})
